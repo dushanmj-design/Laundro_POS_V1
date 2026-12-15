@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { Calendar, FileText, Download, Printer } from 'lucide-react';
+import { Calendar, FileText, Download, Printer, Search, X } from 'lucide-react';
 import { Order } from '../types';
+import { matchesOrderQuery } from '../lib/orderSearch';
 
 interface AdminReportsProps {
   orders: Order[];
@@ -9,14 +10,17 @@ interface AdminReportsProps {
 export default function AdminReports({ orders }: AdminReportsProps) {
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const filteredOrders = useMemo(() => {
     return orders.filter(order => {
       if (!order.created_at) return false;
       const orderDate = new Date(order.created_at).toISOString().split('T')[0];
-      return orderDate >= startDate && orderDate <= endDate;
+      if (orderDate < startDate || orderDate > endDate) return false;
+      if (searchQuery.trim() && !matchesOrderQuery(order, searchQuery)) return false;
+      return true;
     });
-  }, [orders, startDate, endDate]);
+  }, [orders, startDate, endDate, searchQuery]);
 
   const totalBills = filteredOrders.length;
   const totalAmount = filteredOrders.reduce((sum, order) => {
@@ -128,7 +132,31 @@ export default function AdminReports({ orders }: AdminReportsProps) {
           <p className="text-sm text-slate-500 mt-1">Generate reports for cash collected by date range.</p>
         </div>
         
-        <div className="flex flex-wrap items-end gap-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[220px]">
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Phone / Customer / Bill #</label>
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Search phone (077...) or name"
+                className="w-full border border-slate-300 bg-white rounded-md py-2 pl-8 pr-7 text-sm shadow-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                id="reports-phone-search"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  aria-label="Clear report search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
           <div>
             <label className="block text-xs font-semibold text-slate-500 mb-1">Start Date</label>
             <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="border border-slate-300 rounded-md py-2 px-3 text-sm shadow-sm" />

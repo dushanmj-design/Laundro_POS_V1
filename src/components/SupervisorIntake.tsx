@@ -5,6 +5,8 @@ import {
   Keyboard, CheckCircle2, X, Sparkles
 } from 'lucide-react';
 import PosVirtualKeypad from './PosVirtualKeypad';
+import { apiFetch } from '../lib/offlineSync';
+import { normalizePhoneDigits } from '../lib/orderSearch';
 
 interface SupervisorIntakeProps {
   onSubmit: (payload: any) => void;
@@ -14,9 +16,10 @@ interface SupervisorIntakeProps {
   orders?: any[];
 }
 
-export default function SupervisorIntake({ onSubmit, isLoading, orders = [] }: SupervisorIntakeProps) {
+export default function SupervisorIntake({ onSubmit, isLoading, activeTenantId, activeRole, orders = [] }: SupervisorIntakeProps) {
   const [mobile, setMobile] = useState('');
   const [name, setName] = useState('');
+  const [customerFoundBadge, setCustomerFoundBadge] = useState<string | null>(null);
   const [currentDate, setCurrentDate] = useState('');
   const [currentTime, setCurrentTime] = useState('');
   const [deliveryDate, setDeliveryDate] = useState('');
@@ -58,17 +61,50 @@ export default function SupervisorIntake({ onSubmit, isLoading, orders = [] }: S
 
   const handleMobileChange = (val: string) => {
     setMobile(val);
-    if (orders && val.length >= 9) {
-      const existing = orders.find(
-        o => o.customer_mobile === val || 
-        (o.supervisor_data?.order_details?.customer?.telephone === val)
-      );
+    setCustomerFoundBadge(null);
+    const normalizedInput = normalizePhoneDigits(val);
+    if (orders && normalizedInput.length >= 9) {
+      const existing = orders.find((o) => {
+        const orderPhone = o.customer_mobile || o.supervisor_data?.order_details?.customer?.telephone || '';
+        return normalizePhoneDigits(orderPhone) === normalizedInput;
+      });
       if (existing) {
-        const foundName = existing.customer_name || (existing.supervisor_data?.order_details?.customer?.name);
-        if (foundName) setName(foundName);
+        const foundName = existing.customer_name || existing.supervisor_data?.order_details?.customer?.name;
+        if (foundName) {
+          setName(foundName);
+          setCustomerFoundBadge(foundName);
+        }
       }
     }
   };
+
+  // Fallback lookup against customer database when phone is typed
+  useEffect(() => {
+    const normalizedInput = normalizePhoneDigits(mobile);
+    if (normalizedInput.length < 9 || !activeTenantId) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch(`/api/customers/lookup/${encodeURIComponent(normalizedInput)}`, {
+          headers: {
+            'x-tenant-id': activeTenantId,
+            'x-user-role': activeRole || 'supervisor',
+          }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.name) {
+            setName(data.name);
+            setCustomerFoundBadge(data.name);
+          }
+        }
+      } catch {
+        // Ignore offline/network lookup failures
+      }
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [mobile, activeTenantId, activeRole]);
 
   const toggleCategory = (cat: string) => {
     setCategory(prev => prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat]);
@@ -270,7 +306,14 @@ export default function SupervisorIntake({ onSubmit, isLoading, orders = [] }: S
         {/* Customer Input Row: Telephone & Customer Name side-by-side */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-800">
           <div>
-            <label className="block text-[11px] font-bold text-slate-300 mb-0.5 uppercase tracking-wider">Telephone</label>
+            <div className="flex items-center justify-between mb-0.5">
+              <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider">Telephone</label>
+              {customerFoundBadge && (
+                <span className="text-[10px] font-bold text-emerald-300 bg-emerald-950/80 border border-emerald-700/70 px-1.5 py-0.2 rounded">
+                  Returning: {customerFoundBadge}
+                </span>
+              )}
+            </div>
             <div className="relative">
               <Phone className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input 

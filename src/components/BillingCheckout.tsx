@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Receipt, CheckSquare, Coins, AlertTriangle, ShieldAlert, Smile, Delete, Sparkles, Calendar, RotateCcw } from 'lucide-react';
+import { Receipt, CheckSquare, Coins, AlertTriangle, ShieldAlert, Smile, Delete, Sparkles, Calendar, RotateCcw, Search, X } from 'lucide-react';
 import { Order } from '../types';
 import { PaginatedList } from './PaginatedList';
+import { matchesOrderQuery } from '../lib/orderSearch';
 
 interface BillingCheckoutProps {
   orders: Order[];
@@ -20,6 +21,7 @@ export default function BillingCheckout({ orders, onCloseOrder, isLoading }: Bil
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ready' | 'all' | 'delivered'>('ready');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const getOrderTimestamp = (o: Order): number => {
     if (!o) return 0;
@@ -58,7 +60,7 @@ export default function BillingCheckout({ orders, onCloseOrder, isLoading }: Bil
     return '';
   };
 
-  // Filter orders by date range and status, strictly sorted with latest order at the top
+  // Filter orders by phone number / name / bill #, date range, and status (latest first)
   const readyOrders = orders
     .filter((o) => {
       if (statusFilter === 'ready' && o.status !== 'completed') return false;
@@ -66,9 +68,14 @@ export default function BillingCheckout({ orders, onCloseOrder, isLoading }: Bil
       const orderDateStr = getOrderDateStr(o);
       if (startDate && orderDateStr && orderDateStr < startDate) return false;
       if (endDate && orderDateStr && orderDateStr > endDate) return false;
+      if (searchQuery.trim() && !matchesOrderQuery(o, searchQuery)) return false;
       return true;
     })
     .sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
+
+  const otherStatusMatchesCount = searchQuery.trim() && statusFilter !== 'all'
+    ? orders.filter((o) => matchesOrderQuery(o, searchQuery)).length - readyOrders.length
+    : 0;
 
   const handleSelectOrder = (order: Order) => {
     setSelectedOrder(order);
@@ -224,6 +231,30 @@ export default function BillingCheckout({ orders, onCloseOrder, isLoading }: Bil
               </div>
             </div>
 
+            {/* Phone Number / Customer / Bill # Search */}
+            <div className="relative">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by phone number (e.g. 077...), customer name, or bill #..."
+                className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-9 py-2 text-xs sm:text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none shadow-2xs"
+                id="checkout-phone-search"
+                aria-label="Search orders by phone number, customer name, or bill number"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded-md cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
             {/* Start and End Date Inputs */}
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200/70">
               <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 shadow-2xs">
@@ -252,12 +283,12 @@ export default function BillingCheckout({ orders, onCloseOrder, isLoading }: Bil
                 />
               </div>
 
-              {(startDate || endDate) && (
+              {(startDate || endDate || searchQuery) && (
                 <button
                   type="button"
-                  onClick={() => { setStartDate(''); setEndDate(''); }}
+                  onClick={() => { setStartDate(''); setEndDate(''); setSearchQuery(''); }}
                   className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-xl border border-rose-200 transition cursor-pointer shadow-2xs"
-                  title="Clear date filter"
+                  title="Clear all filters"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Clear Filter</span>
@@ -267,8 +298,22 @@ export default function BillingCheckout({ orders, onCloseOrder, isLoading }: Bil
           </div>
           
           {readyOrders.length === 0 ? (
-            <div className="py-12 px-4 text-center text-slate-500 border-2 border-dashed border-slate-200 rounded-2xl text-sm bg-slate-50/50" id="empty-completed-alert">
-              😊 Excellent! No finished laundry bags currently waiting in the pickup racks.
+            <div className="py-12 px-4 text-center text-slate-500 border-2 border-dashed border-slate-200 rounded-2xl text-sm bg-slate-50/50 space-y-2.5" id="empty-completed-alert">
+              <p>
+                {searchQuery.trim()
+                  ? `No ${statusFilter === 'ready' ? 'ready' : statusFilter === 'delivered' ? 'delivered' : ''} orders matched "${searchQuery.trim()}".`
+                  : '😊 Excellent! No finished laundry bags currently waiting in the pickup racks.'}
+              </p>
+              {otherStatusMatchesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-600 hover:bg-cyan-700 text-white transition cursor-pointer"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span>Show {otherStatusMatchesCount} matching order{otherStatusMatchesCount > 1 ? 's' : ''} in All statuses</span>
+                </button>
+              )}
             </div>
           ) : (
             <PaginatedList<Order>

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { QrCode, CheckCircle2, RefreshCw, MessageSquare, Send, AlertTriangle } from 'lucide-react';
+import { QrCode, CheckCircle2, RefreshCw, MessageSquare, Send, AlertTriangle, Search, X } from 'lucide-react';
 import { Order, OrderStatus } from '../types';
 import SmsGatewayModal from './SmsGatewayModal';
+import { matchesOrderQuery } from '../lib/orderSearch';
 
 interface BarcodeScannerProps {
   orders: Order[];
@@ -12,6 +13,7 @@ interface BarcodeScannerProps {
 export default function BarcodeScanner({ orders, onScanBarcode, isLoading }: BarcodeScannerProps) {
   const [showSmsModal, setShowSmsModal] = useState(false);
   const [manualBarcode, setManualBarcode] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [queueFilter, setQueueFilter] = useState<'active' | 'ready' | 'all'>('active');
   const recordsPerPage = 10;
@@ -41,12 +43,14 @@ export default function BarcodeScanner({ orders, onScanBarcode, isLoading }: Bar
     return 0;
   };
 
-  // Filter orders by selected view, strictly sorted with latest order first at the top
+  // Filter orders by selected view and phone/name/bill search, strictly sorted latest first
   const displayedOrders = orders
     .filter((o) => {
-      if (queueFilter === 'active') return o.status !== 'delivered' && o.status !== 'completed';
-      if (queueFilter === 'ready') return o.status === 'completed';
-      return o.status !== 'delivered';
+      if (queueFilter === 'active' && (o.status === 'delivered' || o.status === 'completed')) return false;
+      if (queueFilter === 'ready' && o.status !== 'completed') return false;
+      if (queueFilter === 'all' && o.status === 'delivered') return false;
+      if (searchQuery.trim() && !matchesOrderQuery(o, searchQuery)) return false;
+      return true;
     })
     .sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
 
@@ -166,6 +170,33 @@ export default function BarcodeScanner({ orders, onScanBarcode, isLoading }: Bar
               All
             </button>
           </div>
+        </div>
+
+        {/* Phone Number / Customer / Bill # Queue Search */}
+        <div className="relative">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setCurrentPage(1);
+            }}
+            placeholder="Search queue by phone number (e.g. 077...), customer name, or bill #..."
+            className="w-full bg-slate-50 border border-slate-200 focus:bg-white rounded-xl pl-9 pr-9 py-2 text-xs sm:text-sm font-medium text-slate-800 placeholder:text-slate-400 focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none"
+            id="scanner-phone-search"
+            aria-label="Search scan queue by phone number, customer name, or bill number"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => { setSearchQuery(''); setCurrentPage(1); }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded-md cursor-pointer"
+              aria-label="Clear queue search"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         {displayedOrders.length === 0 ? (

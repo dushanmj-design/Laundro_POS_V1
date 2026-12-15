@@ -109,10 +109,22 @@ export default function SmsGatewayModal({ isOpen, onClose }: SmsGatewayModalProp
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div className="bg-white p-3 rounded-lg border border-slate-200">
                 <span className="text-[11px] text-slate-400 block font-medium">Connection</span>
-                <span className="font-bold text-sm text-emerald-600 flex items-center gap-1.5 mt-0.5">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  {gatewayStatus?.online ? 'Connected (Online)' : 'Checking...'}
-                </span>
+                {loading && !gatewayStatus ? (
+                  <span className="font-bold text-sm text-slate-500 flex items-center gap-1.5 mt-0.5">
+                    <span className="h-2 w-2 rounded-full bg-slate-400 animate-pulse" />
+                    Checking...
+                  </span>
+                ) : gatewayStatus?.online ? (
+                  <span className="font-bold text-sm text-emerald-600 flex items-center gap-1.5 mt-0.5">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    Connected (Online)
+                  </span>
+                ) : (
+                  <span className="font-bold text-sm text-rose-600 flex items-center gap-1.5 mt-0.5">
+                    <span className="h-2 w-2 rounded-full bg-rose-500" />
+                    Disconnected
+                  </span>
+                )}
               </div>
 
               <div className="bg-white p-3 rounded-lg border border-slate-200">
@@ -120,10 +132,25 @@ export default function SmsGatewayModal({ isOpen, onClose }: SmsGatewayModalProp
                 <span className="font-bold text-sm text-slate-800 font-mono mt-0.5 block">
                   {gatewayStatus?.balance !== null && gatewayStatus?.balance !== undefined 
                     ? `Rs. ${gatewayStatus.balance.toLocaleString()} ${gatewayStatus.currency || 'LKR'}`
-                    : 'Loading...'}
+                    : gatewayStatus?.online === false
+                      ? 'Unavailable'
+                      : 'Loading...'}
                 </span>
               </div>
             </div>
+
+            {/* Gateway Error Alert */}
+            {gatewayStatus?.error && (
+              <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-900 space-y-1">
+                <div className="flex items-center gap-1.5 font-bold text-rose-700">
+                  <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                  <span>Gateway Error: {gatewayStatus.error}</span>
+                </div>
+                <p className="text-[11px] text-rose-800">
+                  Verify that <code className="bg-rose-100 px-1 rounded font-mono">SMSGO_API_KEY</code> is set to your active live key in your Secrets panel (AI Studio) or <code className="bg-rose-100 px-1 rounded font-mono">.env</code> file (Docker).
+                </p>
+              </div>
+            )}
 
             {/* Key and Environment Details */}
             <div className="text-xs space-y-1.5 pt-1 border-t border-slate-200">
@@ -140,7 +167,7 @@ export default function SmsGatewayModal({ isOpen, onClose }: SmsGatewayModalProp
               <div className="flex justify-between items-center text-slate-600">
                 <span>Active API Key:</span>
                 <span className="font-mono text-[11px] bg-slate-200 text-slate-800 px-2 py-0.5 rounded">
-                  {gatewayStatus?.apiKeyPreview || (gatewayStatus?.isSandbox ? 'sg_test_fe28...659d7d' : 'sg_live_...')}
+                  {gatewayStatus?.apiKeyPreview || 'Not configured'}
                 </span>
               </div>
               <div className="flex justify-between items-center text-slate-600">
@@ -154,7 +181,7 @@ export default function SmsGatewayModal({ isOpen, onClose }: SmsGatewayModalProp
             </div>
 
             {/* Regulatory Sender Mask Notice */}
-            {(!gatewayStatus?.masks || gatewayStatus.masks.length === 0) && (
+            {gatewayStatus?.online && (!gatewayStatus?.masks || gatewayStatus.masks.length === 0) && (
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900 space-y-1">
                 <div className="flex items-center gap-1.5 font-bold">
                   <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />

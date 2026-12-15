@@ -1,26 +1,12 @@
 // SMS Go Gateway Integration Service for Sri Lanka (smsgo.lk)
 
 const SMSGO_BASE_URL = 'https://api.smsgo.lk';
-const FALLBACK_LIVE_API_KEY = 'sg_live_4d7529fbbcd1cef109cf20aacadec5c3';
-const KNOWN_SANDBOX_PLACEHOLDER = 'sg_test_fe28512bacb07b152babeaf139659d7d';
 
 function getApiKey(override?: string): string {
   if (override && override.trim()) {
     return override.trim();
   }
-  const envKey = (process.env.SMSGO_API_KEY || '').trim();
-  const forceSandbox = process.env.SMSGO_FORCE_SANDBOX === 'true';
-
-  if (envKey) {
-    // Prevent leftover .env.example sandbox key from silently disabling real SMS delivery
-    if (!forceSandbox && (envKey === KNOWN_SANDBOX_PLACEHOLDER || envKey.startsWith('sg_test_'))) {
-      console.warn('[SMSGo] Ignoring sandbox SMSGO_API_KEY in environment so live SMS delivery works. Set SMSGO_FORCE_SANDBOX=true to test in sandbox.');
-      return FALLBACK_LIVE_API_KEY;
-    }
-    return envKey;
-  }
-
-  return FALLBACK_LIVE_API_KEY;
+  return (process.env.SMSGO_API_KEY || '').trim();
 }
 
 function getConfiguredMask(): string {
@@ -190,6 +176,18 @@ async function resolveSenderMask(apiKey: string, requestedMask?: string): Promis
  */
 export async function getSMSGoStatus(apiKeyOverride?: string): Promise<SMSGatewayStatus> {
   const apiKey = getApiKey(apiKeyOverride);
+  if (!apiKey) {
+    return {
+      online: false,
+      provider: 'SMSGo.lk Gateway',
+      isSandbox: false,
+      apiKeyPreview: 'Not configured',
+      balance: null,
+      currency: 'LKR',
+      masks: [],
+      error: 'SMSGO_API_KEY is not configured. Set SMSGO_API_KEY in your Secrets panel or server .env file and restart.'
+    };
+  }
   const isSandbox = apiKey.startsWith('sg_test_');
   const apiKeyPreview = apiKey.length > 10 ? `${apiKey.slice(0, 11)}...${apiKey.slice(-6)}` : apiKey;
 
@@ -272,6 +270,17 @@ export async function sendSMSGoMessage(params: {
   const apiKey = getApiKey(params.apiKey);
   const normalizedPhone = normalizeSriLankanPhone(params.to);
   const cleanMessage = sanitizeSmsText(params.message);
+
+  if (!apiKey) {
+    return {
+      success: false,
+      provider: 'SMSGo.lk',
+      phone: normalizedPhone || params.to,
+      message: cleanMessage,
+      reason: 'API_ERROR',
+      error: 'SMSGO_API_KEY is not configured. Add your live SMSGo API key to the Secrets panel or server .env file.'
+    };
+  }
 
   if (!normalizedPhone) {
     return {
