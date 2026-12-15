@@ -10,7 +10,7 @@ WORKDIR /app
 
 # Copy package manifests and install dependencies
 COPY package.json package-lock.json* ./
-RUN npm install --no-audit --no-fund
+RUN npm install --no-audit --no-fund --legacy-peer-deps
 
 # Copy application source code
 COPY . .
@@ -34,7 +34,7 @@ RUN apk add --no-cache curl
 
 # Copy package manifests and install only production runtime dependencies
 COPY package.json package-lock.json* ./
-RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund --legacy-peer-deps && npm cache clean --force
 
 # Copy pre-compiled production assets and server bundle from builder stage
 COPY --from=builder --chown=node:node /app/dist ./dist
