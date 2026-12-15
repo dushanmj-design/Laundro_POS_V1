@@ -48,10 +48,18 @@ export default function LoginView({ onLogin }: LoginViewProps) {
         body: JSON.stringify({ email: targetEmail, password: targetPassword })
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(
+          `Backend API unavailable (HTTP ${res.status}). Received an HTML page instead of JSON—please reload or verify the backend server is running.`
+        );
+      }
 
       if (!res.ok) {
-        throw new Error(data.error || 'Login failed. Please check credentials.');
+        throw new Error(data?.error || 'Login failed. Please check credentials.');
       }
 
       onLogin(data);
@@ -85,10 +93,18 @@ export default function LoginView({ onLogin }: LoginViewProps) {
         body: JSON.stringify({ email: email.trim() })
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(
+          `Backend API unavailable (HTTP ${res.status}). Please reload or verify the backend server is running.`
+        );
+      }
 
       if (!res.ok) {
-        throw new Error(data.error || 'Reset failed');
+        throw new Error(data?.error || 'Reset failed');
       }
 
       setResetMessage(data.message);

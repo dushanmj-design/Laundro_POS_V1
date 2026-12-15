@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { 
+import type { 
   Tenant, 
   User, 
   Customer, 
@@ -14,7 +14,7 @@ import {
   POSItem,
   InventoryItem,
   Printer
-} from './types';
+} from './types.ts';
 
 
 

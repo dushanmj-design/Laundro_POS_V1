@@ -1,11 +1,12 @@
 // @ts-nocheck
 import 'dotenv/config';
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import net from 'net';
-import { db } from './src/database';
-import { WorkflowType } from './src/types';
-import { sendSMSGoMessage, getSMSGoStatus, normalizeSriLankanPhone } from './src/lib/smsService';
+import { db } from './src/database.ts';
+import type { WorkflowType } from './src/types.ts';
+import { sendSMSGoMessage, getSMSGoStatus, normalizeSriLankanPhone } from './src/lib/smsService.ts';
 
 async function startServer() {
   const app = express();
@@ -849,6 +850,18 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  // Ensure unmatched /api/* endpoints and JSON parsing/server errors always return JSON (never HTML <!DOCTYPE>)
+  app.all('/api/*', (req: Request, res: Response) => {
+    res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
+  });
+
+  app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/')) {
+      return res.status(err?.status || 500).json({ error: err?.message || 'Internal server error' });
+    }
+    next(err);
   });
 
   // --- VITE MIDDLEWARE AND STATIC SERVING ---
