@@ -34,6 +34,7 @@ import { apiFetch, syncOfflineQueue } from './lib/offlineSync';
 export default function App() {
   // Shared States
   const [sessionUser, setSessionUser] = useState<any>(null);
+  const [authToken, setAuthToken] = useState<string>('');
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [activeTenant, setActiveTenant] = useState<Tenant | null>(null);
   const [activeRole, setActiveRole] = useState<UserRole>('admin');
@@ -618,6 +619,13 @@ const handleOrderIntake = async (orderData: {
   };
 
   const handleLogout = () => {
+    if (authToken) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` }
+      }).catch(() => undefined);
+    }
+    setAuthToken('');
     setSessionUser(null);
     setActiveTenant(null);
   };
@@ -625,6 +633,7 @@ const handleOrderIntake = async (orderData: {
   if (!sessionUser) {
     return <LoginView onLogin={(session) => {
       setSessionUser(session.user);
+      setAuthToken(session.token || '');
       if (session.tenant) {
         setActiveTenant(sanitizeTenant(session.tenant));
       }
@@ -823,6 +832,7 @@ const handleOrderIntake = async (orderData: {
         {showSuperAdmin && (
           <SuperAdminView
             tenants={tenants}
+            authToken={authToken}
             onOnboardTenant={handleOnboardTenant}
             onUpdateTenant={handleUpdateTenant}
             isLoading={isActionLoading}

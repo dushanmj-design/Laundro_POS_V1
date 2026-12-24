@@ -147,7 +147,7 @@ export default function SmsGatewayModal({ isOpen, onClose }: SmsGatewayModalProp
                   <span>Gateway Error: {gatewayStatus.error}</span>
                 </div>
                 <p className="text-[11px] text-rose-800">
-                  Verify that <code className="bg-rose-100 px-1 rounded font-mono">SMSGO_API_KEY</code> is set to your active live key in your Secrets panel (AI Studio) or <code className="bg-rose-100 px-1 rounded font-mono">.env</code> file (Docker).
+                  Save your active live SMSGo API key in <strong>Super Admin Console &rarr; SMS Gateway</strong> (persists across builds), or configure <code className="bg-rose-100 px-1 rounded font-mono">SMSGO_API_KEY</code> in your server <code className="bg-rose-100 px-1 rounded font-mono">.env</code> file.
                 </p>
               </div>
             )}

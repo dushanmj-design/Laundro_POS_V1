@@ -185,7 +185,7 @@ export async function getSMSGoStatus(apiKeyOverride?: string): Promise<SMSGatewa
       balance: null,
       currency: 'LKR',
       masks: [],
-      error: 'SMSGO_API_KEY is not configured. Set SMSGO_API_KEY in your Secrets panel or server .env file and restart.'
+      error: 'SMSGo API key is not configured. Save your live key in Super Admin Console -> SMS Gateway (or set SMSGO_API_KEY in .env).'
     };
   }
   const isSandbox = apiKey.startsWith('sg_test_');
@@ -278,7 +278,7 @@ export async function sendSMSGoMessage(params: {
       phone: normalizedPhone || params.to,
       message: cleanMessage,
       reason: 'API_ERROR',
-      error: 'SMSGO_API_KEY is not configured. Add your live SMSGo API key to the Secrets panel or server .env file.'
+      error: 'SMSGo API key is not configured. Save your live key in Super Admin Console -> SMS Gateway (or set SMSGO_API_KEY in .env).'
     };
   }
 

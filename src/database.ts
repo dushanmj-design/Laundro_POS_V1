@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { 
@@ -31,7 +32,47 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const firestore = getFirestore(app, "ai-studio-cycleonpos-ef30f3c8-b05f-4029-b178-2cca0b8e2f4b");
 
+export interface SmsGatewayConfig {
+  api_key: string;
+  sender_mask?: string;
+  updated_at: string;
+  updated_by?: string;
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, stored?: string): boolean {
+  if (!stored || typeof password !== 'string') return false;
+  if (stored.startsWith('scrypt:')) {
+    const parts = stored.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, hashHex] = parts;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const storedBuf = Buffer.from(hashHex, 'hex');
+    if (derived.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(derived, storedBuf);
+  }
+  // Backwards-compatible constant-time check for existing legacy accounts in Firestore
+  const a = Buffer.from(password, 'utf8');
+  const b = Buffer.from(stored, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function sanitizeUser<T extends Record<string, any>>(user: T): T {
+  const copy = { ...user };
+  delete copy.password;
+  return copy;
+}
+
 class Database {
+  private smsConfigCache: { value: SmsGatewayConfig | null; fetchedAt: number } | null = null;
+  private readonly SMS_CONFIG_TTL_MS = 60 * 1000;
+
   private async getByTenant<T>(coll: string, tenantId: string): Promise<T[]> {
     const q = query(collection(firestore, coll), where('tenant_id', '==', tenantId));
     const snap = await getDocs(q);
@@ -48,6 +89,55 @@ class Database {
   }
   private async deleteDoc(coll: string, id: string): Promise<void> {
     await deleteDoc(doc(firestore, coll, id));
+  }
+
+  public async getSmsGatewayConfig(forceRefresh = false): Promise<SmsGatewayConfig | null> {
+    if (
+      !forceRefresh &&
+      this.smsConfigCache &&
+      Date.now() - this.smsConfigCache.fetchedAt < this.SMS_CONFIG_TTL_MS
+    ) {
+      return this.smsConfigCache.value;
+    }
+
+    const snap = await getDoc(doc(firestore, 'settings', 'sms_gateway'));
+    if (!snap.exists()) {
+      this.smsConfigCache = { value: null, fetchedAt: Date.now() };
+      return null;
+    }
+    const data = snap.data() as SmsGatewayConfig;
+    const value: SmsGatewayConfig | null = data?.api_key
+      ? {
+          api_key: String(data.api_key).trim(),
+          sender_mask: data.sender_mask ? String(data.sender_mask).trim() : '',
+          updated_at: data.updated_at || new Date().toISOString(),
+          updated_by: data.updated_by || 'super_admin'
+        }
+      : null;
+
+    this.smsConfigCache = { value, fetchedAt: Date.now() };
+    return value;
+  }
+
+  public async saveSmsGatewayConfig(config: {
+    apiKey: string;
+    senderMask?: string;
+    updatedBy?: string;
+  }): Promise<SmsGatewayConfig> {
+    const record: SmsGatewayConfig = {
+      api_key: config.apiKey.trim(),
+      sender_mask: (config.senderMask || '').trim(),
+      updated_at: new Date().toISOString(),
+      updated_by: config.updatedBy || 'super_admin'
+    };
+    await setDoc(doc(firestore, 'settings', 'sms_gateway'), record);
+    this.smsConfigCache = { value: record, fetchedAt: Date.now() };
+    return record;
+  }
+
+  public async clearSmsGatewayConfig(): Promise<void> {
+    await deleteDoc(doc(firestore, 'settings', 'sms_gateway'));
+    this.smsConfigCache = { value: null, fetchedAt: Date.now() };
   }
 
   public async getTenants(userRole?: string): Promise<Tenant[]> {
@@ -74,25 +164,38 @@ class Database {
   public async loginUser(email: string, password?: string): Promise<{ user: User; tenant?: Tenant }> {
     const q = query(collection(firestore, 'users'), where('email', '==', email));
     const snap = await getDocs(q);
-    if (snap.empty) throw new Error('User not found');
-    const user = snap.docs[0].data() as User;
-    if (user.password !== password) throw new Error('Invalid credentials');
-    
-    if (user.tenant_id) {
-      const ts = await getDoc(doc(firestore, 'tenants', user.tenant_id));
-      return { user, tenant: ts.data() as Tenant };
+    if (snap.empty) throw new Error('Invalid credentials');
+    const docSnap = snap.docs[0];
+    const rawUser = { ...docSnap.data(), id: docSnap.id } as User;
+    if (!verifyPassword(password || '', rawUser.password)) {
+      throw new Error('Invalid credentials');
     }
-    return { user };
+    const safeUser = sanitizeUser(rawUser);
+    
+    if (safeUser.tenant_id) {
+      const ts = await getDoc(doc(firestore, 'tenants', safeUser.tenant_id));
+      return { user: safeUser, tenant: ts.data() as Tenant };
+    }
+    return { user: safeUser };
   }
 
   public async getUsers(tenantId: string, role?: string): Promise<User[]> {
-    return this.getByTenant<User>('users', tenantId);
+    const list = await this.getByTenant<User>('users', tenantId);
+    return list.map(u => sanitizeUser(u));
   }
 
-  public async createUser(tenantId: string, full_name: string, email: string, role: 'admin' | 'user', password?: string, branch_id?: string): Promise<User> {
+  public async createUser(tenantId: string, full_name: string, email: string, role: 'admin' | 'user' | 'supervisor' | 'super_admin', password?: string, branch_id?: string): Promise<User> {
     const id = 'u-' + Date.now();
-    return this.createDoc<User>('users', id, { tenant_id: tenantId, full_name, email, role, password, branch_id, created_at: new Date().toISOString() });
+    const hashedPassword = password ? hashPassword(password) : undefined;
+    const created = await this.createDoc<User>('users', id, { tenant_id: tenantId, full_name, email, role, password: hashedPassword, branch_id, created_at: new Date().toISOString() });
+    return sanitizeUser(created);
   }
+
+  public async updateUserPassword(userId: string, newPassword: string): Promise<void> {
+    const hashedPassword = hashPassword(newPassword);
+    await setDoc(doc(firestore, 'users', userId), { password: hashedPassword, updated_at: new Date().toISOString() }, { merge: true });
+  }
+
   public async deleteUser(userId: string): Promise<void> {
     await this.deleteDoc('users', userId);
   }

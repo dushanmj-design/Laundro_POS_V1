@@ -2,6 +2,7 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import path from 'path';
 import net from 'net';
 import { db } from './src/database.ts';
@@ -12,8 +13,102 @@ async function startServer() {
   const app = express();
   app.use(express.json());
 
-  const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
-  const HOST = process.env.HOST || '0.0.0.0';
+  const getArgValue = (flag: string) => {
+    const idx = process.argv.indexOf(flag);
+    return idx !== -1 && process.argv[idx + 1] ? process.argv[idx + 1] : undefined;
+  };
+  const portArg = getArgValue('--port');
+  const hostArg = getArgValue('--host');
+  const PORT = portArg ? parseInt(portArg, 10) : (process.env.PORT ? parseInt(process.env.PORT, 10) : 3000);
+  const HOST = hostArg || process.env.HOST || '0.0.0.0';
+
+  // Server-side session token store (24-hour TTL) for privileged endpoints
+  const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+  const activeSessions = new Map<string, { userId: string; email: string; role: string; expiresAt: number }>();
+
+  const issueSessionToken = (user: { id: string; email: string; role: string }) => {
+    // Prune expired sessions opportunistically
+    const now = Date.now();
+    for (const [tok, sess] of activeSessions.entries()) {
+      if (sess.expiresAt <= now) activeSessions.delete(tok);
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    activeSessions.set(token, {
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      expiresAt: now + SESSION_TTL_MS
+    });
+    return token;
+  };
+
+  const getBearerToken = (req: Request): string => {
+    const auth = req.headers.authorization || '';
+    if (auth.startsWith('Bearer ')) {
+      return auth.slice(7).trim();
+    }
+    return '';
+  };
+
+  const requireSuperAdmin = (req: Request, res: Response, next: NextFunction) => {
+    const token = getBearerToken(req);
+    if (!token) {
+      return res.status(401).json({ error: 'Authentication required. Please sign in again as Super Admin.' });
+    }
+    const session = activeSessions.get(token);
+    if (!session || session.expiresAt <= Date.now()) {
+      if (session) activeSessions.delete(token);
+      return res.status(401).json({ error: 'Session expired. Please sign in again as Super Admin.' });
+    }
+    if (session.role !== 'super_admin') {
+      return res.status(403).json({ error: 'Forbidden: Super Admin privileges required.' });
+    }
+    (req as any).authSession = session;
+    return next();
+  };
+
+  const maskApiKey = (apiKey: string): string => {
+    const clean = (apiKey || '').trim();
+    if (!clean) return 'Not configured';
+    if (clean.length <= 12) return `${clean.slice(0, 4)}...`;
+    return `${clean.slice(0, 11)}...${clean.slice(-6)}`;
+  };
+
+  const resolveSmsConfig = async (forceRefresh = false) => {
+    try {
+      const saved = await db.getSmsGatewayConfig(forceRefresh);
+      if (saved && saved.api_key) {
+        return {
+          apiKey: saved.api_key,
+          senderMask: saved.sender_mask || (process.env.SMSGO_SENDER_MASK || '').trim(),
+          source: 'database' as const,
+          updatedAt: saved.updated_at || null,
+          updatedBy: saved.updated_by || null
+        };
+      }
+    } catch (err) {
+      console.error('[SMS Config] Failed reading saved Firestore SMS config, falling back to env:', err);
+    }
+
+    const envKey = (process.env.SMSGO_API_KEY || '').trim();
+    if (envKey) {
+      return {
+        apiKey: envKey,
+        senderMask: (process.env.SMSGO_SENDER_MASK || '').trim(),
+        source: 'env' as const,
+        updatedAt: null,
+        updatedBy: null
+      };
+    }
+
+    return {
+      apiKey: '',
+      senderMask: (process.env.SMSGO_SENDER_MASK || '').trim(),
+      source: 'none' as const,
+      updatedAt: null,
+      updatedBy: null
+    };
+  };
 
   // Middleware to resolve multi-tenant context from headers
   const getTenantContext = (req: Request) => {
@@ -70,22 +165,33 @@ async function startServer() {
     }
   });
 
-  // 3. Simulated Authentication login
+  // 3. Authentication login & logout
   app.post('/api/auth/login', async (req: Request, res: Response) => {
     const { email, password } = req.body;
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
     }
     try {
-      const session = await db.loginUser(email, password);
+      const session = await db.loginUser(String(email).trim(), String(password));
       if (session && session.tenant) {
         session.tenant.name = (session.tenant.name || 'WashHub').replace(/wash\s*bay/gi, 'WashHub');
         session.tenant.subdomain = (session.tenant.subdomain || 'washhub').replace(/wash\s*bay/gi, 'washhub');
       }
-      res.json(session);
+      const token = issueSessionToken({
+        id: session.user.id,
+        email: session.user.email,
+        role: session.user.role
+      });
+      res.json({ ...session, token });
     } catch (err: any) {
       res.status(401).json({ error: err.message });
     }
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const token = getBearerToken(req);
+    if (token) activeSessions.delete(token);
+    res.json({ success: true });
   });
 
   
@@ -342,11 +448,102 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     }
   });
 
+  // Super Admin SMS Gateway Configuration Endpoints (Persisted in Firestore)
+  app.get('/api/admin/sms-config', requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const cfg = await resolveSmsConfig(true);
+      const status = await getSMSGoStatus(cfg.apiKey);
+      res.json({
+        configured: Boolean(cfg.apiKey),
+        source: cfg.source,
+        apiKeyPreview: maskApiKey(cfg.apiKey),
+        senderMask: cfg.senderMask,
+        isSandbox: cfg.apiKey.startsWith('sg_test_'),
+        updatedAt: cfg.updatedAt,
+        updatedBy: cfg.updatedBy,
+        status
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Failed to load SMS gateway configuration' });
+    }
+  });
+
+  app.post('/api/admin/sms-config', requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const rawKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+      const rawMask = typeof req.body?.senderMask === 'string' ? req.body.senderMask.trim() : '';
+
+      if (!rawKey) {
+        return res.status(400).json({ error: 'SMSGo API key is required.' });
+      }
+      if (rawKey.length < 10 || rawKey.length > 200 || !/^[A-Za-z0-9._-]+$/.test(rawKey)) {
+        return res.status(400).json({ error: 'Invalid API key format. Paste your SMSGo key (e.g., sg_live_...) without spaces.' });
+      }
+      if (rawMask && !/^[A-Za-z0-9 _-]{1,20}$/.test(rawMask)) {
+        return res.status(400).json({ error: 'Sender mask may only contain letters, numbers, spaces, hyphens, or underscores (max 20 characters).' });
+      }
+
+      // Verify the key against SMSGo before persisting so revoked/mistyped keys are caught immediately
+      const liveCheck = await getSMSGoStatus(rawKey);
+      if (!liveCheck.online) {
+        return res.status(400).json({
+          error: liveCheck.error
+            ? `SMSGo rejected this API key: ${liveCheck.error}`
+            : 'Could not verify this API key with SMSGo.lk. Please double-check the key and try again.',
+          status: liveCheck
+        });
+      }
+
+      const authSession = (req as any).authSession;
+      const saved = await db.saveSmsGatewayConfig({
+        apiKey: rawKey,
+        senderMask: rawMask,
+        updatedBy: authSession?.email || 'super_admin'
+      });
+
+      res.json({
+        success: true,
+        configured: true,
+        source: 'database',
+        apiKeyPreview: maskApiKey(saved.api_key),
+        senderMask: saved.sender_mask || '',
+        isSandbox: saved.api_key.startsWith('sg_test_'),
+        updatedAt: saved.updated_at,
+        updatedBy: saved.updated_by,
+        status: liveCheck
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Failed to save SMS gateway configuration' });
+    }
+  });
+
+  app.delete('/api/admin/sms-config', requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      await db.clearSmsGatewayConfig();
+      const cfg = await resolveSmsConfig(true);
+      const status = await getSMSGoStatus(cfg.apiKey);
+      res.json({
+        success: true,
+        configured: Boolean(cfg.apiKey),
+        source: cfg.source,
+        apiKeyPreview: maskApiKey(cfg.apiKey),
+        senderMask: cfg.senderMask,
+        isSandbox: cfg.apiKey.startsWith('sg_test_'),
+        updatedAt: cfg.updatedAt,
+        updatedBy: cfg.updatedBy,
+        status
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Failed to clear saved SMS gateway key' });
+    }
+  });
+
   // SMS Gateway Status Endpoint
   app.get('/api/sms/status', async (req: Request, res: Response) => {
     try {
-      const status = await getSMSGoStatus();
-      res.json(status);
+      const cfg = await resolveSmsConfig();
+      const status = await getSMSGoStatus(cfg.apiKey);
+      res.json({ ...status, source: cfg.source });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -359,10 +556,12 @@ app.post('/api/orders', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Recipient phone number is required' });
     }
     try {
+      const cfg = await resolveSmsConfig();
       const result = await sendSMSGoMessage({
         to,
         message: message || 'Test message from Wash Hub via SMSGo gateway.',
-        mask
+        mask: mask || cfg.senderMask || undefined,
+        apiKey: cfg.apiKey
       });
       res.json(result);
     } catch (err: any) {
@@ -418,11 +617,14 @@ app.post('/api/orders', async (req: Request, res: Response) => {
     const orderNum = (order.barcode_id || cleanBarcode || '').replace(/^WB-?/i, '');
     const smsMessage = `${shopName}: Hello ${customerName}, your laundry order ${orderNum} is washed, packed, and ready for pickup. Thank you.`;
 
-    // Trigger SMS dispatch through SMSGo Gateway (resolves approved account mask automatically)
+    // Trigger SMS dispatch through SMSGo Gateway (resolves saved DB live key & approved mask automatically)
+    const smsCfg = await resolveSmsConfig();
     const smsResult = await sendSMSGoMessage({
       to: rawPhone,
       message: smsMessage,
-      campaignName: 'Supervisor_Scan'
+      mask: smsCfg.senderMask || undefined,
+      campaignName: 'Supervisor_Scan',
+      apiKey: smsCfg.apiKey
     });
 
     const targetTenantId = order.tenant_id || effectiveTenantId;
@@ -440,10 +642,13 @@ app.post('/api/orders', async (req: Request, res: Response) => {
       setTimeout(async () => {
         try {
           console.log(`[SMSGo Retry Queue] Retrying order ${cleanBarcode} (attempt ${retryAttempt})...`);
+          const retryCfg = await resolveSmsConfig();
           const retryRes = await sendSMSGoMessage({
             to: rawPhone,
             message: smsMessage,
-            campaignName: 'Supervisor_Scan'
+            mask: retryCfg.senderMask || undefined,
+            campaignName: 'Supervisor_Scan',
+            apiKey: retryCfg.apiKey
           });
           if (retryRes.success) {
             await db.createNotification(
@@ -868,7 +1073,10 @@ app.post('/api/orders', async (req: Request, res: Response) => {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

@@ -64,16 +64,16 @@ export default function Header({
           {/* Role selection & Utilities */}
           <div className="flex items-center gap-3">
             
-            {/* Quick Access to Tenant Onboarding for Super Admin role */}
+            {/* Quick Access to Super Admin Console for Super Admin role */}
             {activeRole === 'super_admin' && (
               <button
                 onClick={onOpenSuperAdmin}
-                className="flex items-center gap-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition"
-                title="Super Admin Onboarding Panel"
+                className="flex items-center gap-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition cursor-pointer"
+                title="Open Super Admin Console"
                 id="super-admin-btn"
               >
-                <PlusCircle className="h-3.5 w-3.5 text-cyan-400" />
-                <span className="hidden sm:inline-block">Onboard</span>
+                <ShieldAlert className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="hidden sm:inline-block">Super Admin</span>
               </button>
             )}
 
